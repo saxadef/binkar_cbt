@@ -38,3 +38,25 @@ function uploadMediaToDrive(base64Data, fileName, folderName) {
     return { success: false, message: e.toString() };
   }
 }
+
+function deleteMediaFromDrive(urls) {
+  if (!urls) return { success: true };
+  var urlArray = urls.toString().split(',');
+  var deleted = 0;
+  for (var i = 0; i < urlArray.length; i++) {
+    var url = urlArray[i].trim();
+    if (!url) continue;
+    var match = url.match(/[-\w]{25,}/);
+    if (match) {
+      var fileId = match[0];
+      try {
+        var file = DriveApp.getFileById(fileId);
+        file.setTrashed(true);
+        deleted++;
+      } catch (e) {
+        // Abaikan jika tidak ditemukan
+      }
+    }
+  }
+  return { success: true, deleted: deleted };
+}

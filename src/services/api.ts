@@ -231,7 +231,7 @@ export const sessionService = {
   }),
 
   // User melakukan submit mandiri secara final
-  submitExam: async (sessionId: string, answers: any) => apiFetch('/api/sessions/submit', {
+  submitExam: async (sessionId: string, answers: any) => apiFetch('/api/save-exam', {
     method: 'POST',
     body: JSON.stringify({ sessionId, answers })
   }),

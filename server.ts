@@ -42,21 +42,41 @@ function getAuthenticatedUser(req: express.Request) {
   }
 }
 
+// In-memory cache untuk meminimalkan delay fetch GET dari Apps Script
+const appsScriptCache = new Map<string, { data: any, timestamp: number }>();
+const CACHE_TTL = 30000; // 30 detik TTL
+
 // Helper untuk memproksi pembacaan & penulisan database langsung ke Google Sheet via Google Apps Script Web App
 async function proxyToAppsScript(appsScriptUrl: string, action: string, method: 'GET' | 'POST', payload: any = {}): Promise<any> {
   try {
     if (method === 'GET') {
+      const cacheKey = `${appsScriptUrl}_${action}`;
+      const cached = appsScriptCache.get(cacheKey);
+      
+      // Jika ada di cache dan belum expired, langsung kembalikan tanpa delay jaringan
+      if (cached && (Date.now() - cached.timestamp < CACHE_TTL)) {
+         return cached.data;
+      }
+      
       const url = `${appsScriptUrl}?action=${action}`;
       const res = await fetch(url);
       const text = await res.text();
       try {
         const json = JSON.parse(text);
-        if (json.success) return json.data || json;
+        if (json.success) {
+          const resultData = json.data || json;
+          // Simpan ke cache
+          appsScriptCache.set(cacheKey, { data: resultData, timestamp: Date.now() });
+          return resultData;
+        }
         throw new Error(json.message || 'Error from Apps Script');
       } catch (err) {
         throw new Error(`Respons Apps Script tidak valid: ${text}`);
       }
     } else {
+      // Jika ada aksi tulis (POST/PUT/DELETE), bersihkan cache agar data GET berikutnya fresh
+      appsScriptCache.clear();
+      
       const res = await fetch(appsScriptUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -225,33 +245,33 @@ app.use(async (req, res, next) => {
           return res.json(result);
         }
 
-        if (path === '/api/sessions/submit') {
+        if (path.startsWith('/api/media/')) {
+          const fileId = path.split('/')[3];
+          if (!fileId) return res.status(400).send('File ID required');
+          try {
+            const url = `https://drive.google.com/uc?export=download&id=${fileId}`;
+            const mediaRes = await fetch(url);
+            if (!mediaRes.ok) throw new Error('Failed to fetch media');
+            const contentType = mediaRes.headers.get('content-type');
+            if (contentType) {
+               res.setHeader('Content-Type', contentType);
+            }
+            res.setHeader('Cache-Control', 'public, max-age=31536000');
+            res.setHeader('Access-Control-Allow-Origin', '*');
+            const buffer = await mediaRes.arrayBuffer();
+            return res.send(Buffer.from(buffer));
+          } catch (e) {
+            return res.status(500).send('Error proxying media');
+          }
+        }
+
+        if (path === '/api/save-exam') {
           const userAuth = getAuthenticatedUser(req);
           if (!userAuth || userAuth.role !== 'user') return res.status(403).json({ message: 'Akses ditolak.' });
           const { sessionId, answers } = req.body;
           
           // Memanggil proxy untuk menghitung skor & submit di backend GS
-          const result = await proxyToAppsScript(appsScriptUrl, 'submitExam', 'POST', { sessionId, answers });
-          
-          // Tembak data akhir ke endpoint Scores secara eksplisit
-          if (result && result.success) {
-            try {
-              const exams = await proxyToAppsScript(appsScriptUrl, 'getExams', 'GET');
-              const sessions = await proxyToAppsScript(appsScriptUrl, 'getSessions', 'GET');
-              const session = sessions.find((s: any) => s.sessionId === sessionId);
-              const exam = exams.find((e: any) => e.examId === (session ? session.examId : ''));
-              
-              await proxyToAppsScript(appsScriptUrl, 'saveScore', 'POST', {
-                scoreData: {
-                  userId: userAuth.userId,
-                  username: userAuth.nickname || userAuth.name,
-                  category: exam ? exam.category : '-',
-                  packageTitle: exam ? exam.title : '-',
-                  totalScore: result.score || session.score || 0
-                }
-              });
-            } catch(e) {}
-          }
+          const result = await proxyToAppsScript(appsScriptUrl, 'finishExam', 'POST', { sessionId, answers });
           return res.json(result);
         }
 
@@ -283,6 +303,10 @@ app.use(async (req, res, next) => {
             idKey: 'questionId',
             rows: questions
           });
+          
+          if (!result.success) {
+             return res.status(400).json({ message: result.message || 'Gagal menyimpan soal ke Spreadsheet' });
+          }
           
           return res.json({ success: true, count: questions.length, message: result.message, questions });
         }
@@ -535,7 +559,14 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
       });
 
       if (result && result.success) {
-        return res.json({ success: true, url: result.downloadUrl || result.url });
+        let finalUrl = result.downloadUrl || result.url;
+        const idMatch = finalUrl.match(/[-\w]{25,}/);
+        if (idMatch && idMatch[0]) {
+           finalUrl = folderType === 'audio' 
+             ? `https://drive.google.com/uc?export=download&id=${idMatch[0]}`
+             : `https://drive.google.com/thumbnail?id=${idMatch[0]}&sz=w1000`;
+        }
+        return res.json({ success: true, url: finalUrl });
       } else {
         return res.status(400).json({ message: result?.message || 'Gagal mengunggah file melalui Apps Script.' });
       }

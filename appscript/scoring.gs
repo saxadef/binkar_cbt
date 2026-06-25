@@ -3,7 +3,7 @@
  * Mesin kalkulasi nilai jawaban ujian otomatis dan esai.
  */
 
-function handleSubmitExam(sessionId, selectedAnswers) {
+function finishExam(sessionId, selectedAnswers) {
   var ss = getSpreadsheet();
   var sessionSheet = ss.getSheetByName("sessions");
   if (!sessionSheet) return { success: false, message: "Sheet sessions tidak ditemukan." };
@@ -67,17 +67,22 @@ function handleSubmitExam(sessionId, selectedAnswers) {
   // 3. Hitung skor otomatis
   var totalMaxScore = 0;
   var userEarnedScore = 0;
+  var mcqTotal = 0;
+  var mcqCorrect = 0;
   
   for (var k = 0; k < examQuestions.length; k++) {
     var question = examQuestions[k];
     var qId = question.questionId;
+    var type = question.type;
     var maxVal = Number(question.score) || 10;
+    
     totalMaxScore += maxVal;
     
+    if (type === "MCQ") mcqTotal++;
+
     var userAnswer = selectedAnswers[qId];
     if (userAnswer === undefined || userAnswer === null) continue;
     
-    var type = question.type;
     var corrects = [];
     try {
       corrects = typeof question.correctAnswers === "string" ? JSON.parse(question.correctAnswers) : question.correctAnswers;
@@ -89,6 +94,7 @@ function handleSubmitExam(sessionId, selectedAnswers) {
       // Pilihan Ganda / Benar Salah
       if (userAnswer.toString().toLowerCase() === corrects[0].toString().toLowerCase()) {
         userEarnedScore += maxVal;
+        if (type === "MCQ") mcqCorrect++;
       }
     } else if (type === "MA") {
       // Pilihan Ganda Kompleks (Multi Answer)
@@ -113,23 +119,38 @@ function handleSubmitExam(sessionId, selectedAnswers) {
   }
   
   // Hitung Nilai Akhir Skala 100
-  var finalScoreScale100 = totalMaxScore > 0 ? Math.round((userEarnedScore / totalMaxScore) * 100) : 0;
+  // Hitung (Total Nilai yang Didapat / Total Bobot Nilai) * 100.
+  var finalScoreScale100 = 0;
+  var autoGradedMaxScore = 0;
+  
+  for (var k = 0; k < examQuestions.length; k++) {
+      var q = examQuestions[k];
+      if (q.type !== "ESSAY") {
+          autoGradedMaxScore += (Number(q.score) || 10);
+      }
+  }
+
+  if (autoGradedMaxScore > 0) {
+     finalScoreScale100 = Math.round((userEarnedScore / autoGradedMaxScore) * 100);
+  } else if (mcqTotal > 0) {
+     finalScoreScale100 = Math.round((mcqCorrect / mcqTotal) * 100);
+  }
   
   // 4. Update data Sesi
   sessionSheet.getRange(rowIdx, statusColIdx).setValue("submitted");
   sessionSheet.getRange(rowIdx, scoreColIdx).setValue(finalScoreScale100);
   sessionSheet.getRange(rowIdx, answersColIdx).setValue(JSON.stringify(selectedAnswers));
 
-  // 5. Catat hasil ke sheet khusus 'scores'
-  var scoresSheet = ss.getSheetByName("scores");
-  if (!scoresSheet) {
-    scoresSheet = ss.insertSheet("scores");
-    scoresSheet.appendRow(["Timestamp", "UserId", "Username", "ExamCategory", "ExamPackage", "TotalScore"]);
+  // 5. Catat hasil ke sheet khusus 'results'
+  var resultsSheet = ss.getSheetByName("results");
+  if (!resultsSheet) {
+    resultsSheet = ss.insertSheet("results");
+    resultsSheet.appendRow(["Timestamp", "UserId", "Username", "ExamCategory", "ExamPackage", "TotalScore"]);
   }
   
   var category = currentExam.category || (examQuestions.length > 0 ? examQuestions[0].category : "-");
   var packageTitle = currentExam.title || "-";
-  scoresSheet.appendRow([new Date().toISOString(), userId, username, category, packageTitle, finalScoreScale100]);
+  resultsSheet.appendRow([new Date().toISOString(), userId, username, category, packageTitle, finalScoreScale100]);
   
   handleLogAction(userId, username, "user", "EXAM_SUBMIT", "User mengumpulkan lembar jawaban ujian ID: " + examId + ". Nilai Sementara: " + finalScoreScale100);
   

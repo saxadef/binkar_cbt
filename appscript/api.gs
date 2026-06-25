@@ -85,8 +85,8 @@ function doPost(e) {
       case "logViolation":
         responseObj = handleLogViolation(postData.sessionId, postData.reason);
         break;
-      case "submitExam":
-        responseObj = handleSubmitExam(postData.sessionId, postData.answers);
+      case "finishExam":
+        responseObj = finishExam(postData.sessionId, postData.answers);
         break;
       case "saveScore":
         responseObj = handleSaveScore(postData.scoreData);
@@ -167,6 +167,9 @@ function handleUpdateRow(sheetName, idKey, idValue, rowObj) {
   }
   
   // Update cell values
+  var mediaUrlColIdx = headers.indexOf("mediaUrl") + 1;
+  var oldMediaUrl = mediaUrlColIdx > 0 ? sheet.getRange(rowIdx, mediaUrlColIdx).getValue() : null;
+
   for (var j = 0; j < headers.length; j++) {
     var key = headers[j];
     if (rowObj[key] !== undefined) {
@@ -175,6 +178,15 @@ function handleUpdateRow(sheetName, idKey, idValue, rowObj) {
         val = JSON.stringify(val);
       }
       sheet.getRange(rowIdx, j + 1).setValue(val);
+      
+      // Jika update mengganti mediaUrl, hapus file media yang lama di Drive
+      if (key === "mediaUrl" && oldMediaUrl && val && oldMediaUrl !== val) {
+         try {
+           if (typeof deleteMediaFromDrive === "function") {
+             deleteMediaFromDrive(oldMediaUrl.toString());
+           }
+         } catch(e) {}
+      }
     }
   }
   
@@ -212,7 +224,39 @@ function handleDeleteRow(sheetName, idKey, idValue) {
     return { success: false, message: "Data dengan " + idKey + " = " + idValue + " tidak ditemukan." };
   }
   
+  // Cek apakah ada media yang harus dihapus
+  try {
+    var mediaUrlColIdx = headers.indexOf("mediaUrl") + 1;
+    if (mediaUrlColIdx > 0) {
+      var mediaUrl = sheet.getRange(rowIdx, mediaUrlColIdx).getValue();
+      if (mediaUrl && typeof deleteMediaFromDrive === "function") {
+        deleteMediaFromDrive(mediaUrl.toString());
+      }
+    }
+  } catch(e) {}
+
   sheet.deleteRow(rowIdx);
+  
+  // CASCADING DELETE for packageQuestions
+  try {
+    if (sheetName === "questions" || sheetName === "packages") {
+      var pqSheet = ss.getSheetByName("packageQuestions");
+      if (pqSheet && pqSheet.getLastRow() > 1) {
+        var pqData = pqSheet.getDataRange().getValues();
+        var pqHeaders = pqData[0];
+        var colIdx = sheetName === "questions" ? pqHeaders.indexOf("questionId") : pqHeaders.indexOf("packageId");
+        if (colIdx >= 0) {
+          for (var r = pqData.length - 1; r > 0; r--) {
+            var val = pqData[r][colIdx] ? pqData[r][colIdx].toString().trim().toLowerCase() : "";
+            if (val === targetId) {
+              pqSheet.deleteRow(r + 1);
+            }
+          }
+        }
+      }
+    }
+  } catch(e) {}
+  
   return { success: true, message: "Data berhasil dihapus." };
 }
 
@@ -238,13 +282,42 @@ function handleDeleteRowsBulk(sheetName, idKey, idValues) {
   
   var deletedCount = 0;
   // Loop terbalik (backwards) untuk menjaga konsistensi index baris saat penghapusan
+  var mediaUrlColIdx = headers.indexOf("mediaUrl") + 1;
   for (var i = ids.length - 1; i >= 0; i--) {
     var currentVal = ids[i][0] ? ids[i][0].toString().trim().toLowerCase() : "";
     if (targetIds.indexOf(currentVal) !== -1) {
+      if (mediaUrlColIdx > 0) {
+         try {
+           var mediaUrl = sheet.getRange(i + 1, mediaUrlColIdx).getValue();
+           if (mediaUrl && typeof deleteMediaFromDrive === "function") {
+             deleteMediaFromDrive(mediaUrl.toString());
+           }
+         } catch(e) {}
+      }
       sheet.deleteRow(i + 1);
       deletedCount++;
     }
   }
+  
+  // CASCADING DELETE for packageQuestions (Bulk)
+  try {
+    if ((sheetName === "questions" || sheetName === "packages") && deletedCount > 0) {
+      var pqSheet = ss.getSheetByName("packageQuestions");
+      if (pqSheet && pqSheet.getLastRow() > 1) {
+        var pqData = pqSheet.getDataRange().getValues();
+        var pqHeaders = pqData[0];
+        var colIdx = sheetName === "questions" ? pqHeaders.indexOf("questionId") : pqHeaders.indexOf("packageId");
+        if (colIdx >= 0) {
+          for (var r = pqData.length - 1; r > 0; r--) {
+            var val = pqData[r][colIdx] ? pqData[r][colIdx].toString().trim().toLowerCase() : "";
+            if (targetIds.indexOf(val) !== -1) {
+              pqSheet.deleteRow(r + 1);
+            }
+          }
+        }
+      }
+    }
+  } catch(e) {}
   
   return { success: true, message: "Berhasil menghapus " + deletedCount + " data." };
 }
@@ -325,7 +398,19 @@ function handleBulkUpsert(sheetName, idKey, rows) {
     var newRowArr = [];
     for (var h = 0; h < headers.length; h++) {
       var k = headers[h];
-      var val = rowObj[k] !== undefined ? rowObj[k] : "";
+      // Eksplisit mapping untuk memastikan camelCase dari frontend terbaca meskipun di sheet hurufnya beda
+      var propName = k;
+      var kLow = k.toLowerCase();
+      if (kLow === "mediaurl") propName = "mediaUrl";
+      else if (kLow === "mediatype") propName = "mediaType";
+      else if (kLow === "maxaudioplays") propName = "maxAudioPlays";
+      else if (kLow === "packageid") propName = "packageId";
+      else if (kLow === "packageids") propName = "packageIds";
+      else if (kLow === "correctanswers") propName = "correctAnswers";
+      else if (kLow === "questionid") propName = "questionId";
+
+      var val = rowObj[propName] !== undefined ? rowObj[propName] : (rowObj[k] !== undefined ? rowObj[k] : "");
+      
       if (typeof val === "object") {
         val = JSON.stringify(val);
       }

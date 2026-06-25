@@ -41,6 +41,8 @@ import {
 
 type UserRole = 'user' | 'admin' | null;
 
+// Komponen utama aplikasi yang bertindak sebagai router/pengontrol pusat.
+// Mengatur autentikasi, navigasi tab, dan rendering halaman berdasarkan state.
 export default function App() {
   const [role, setRole] = useState<UserRole>(null);
   const [activeTab, setActiveTab] = useState<string>('dashboard');
@@ -57,6 +59,7 @@ export default function App() {
   const [cmsTitle, setCmsTitle] = useState('CBT LPKB BINA KARYA');
 
   // Sinkronisasi Kredensial & CMS dari localStorage pada load awal
+  // Memastikan aplikasi tetap terautentikasi dan konfigurasi CMS sesuai.
   useEffect(() => {
     const userToken = localStorage.getItem('cbt_user_token');
     const adminToken = localStorage.getItem('cbt_admin_token');
@@ -102,7 +105,8 @@ export default function App() {
     setAuthView('user-login');
   };
 
-  // MAIN RENDER CONTROLLER
+  // RENDER CONTROLLER UTAMA
+  // Menentukan tampilan apa yang harus dirender (Auth, User Dashboard, Exam, atau Admin Panel)
   if (!role) {
     if (authView === 'admin-login') {
       return (

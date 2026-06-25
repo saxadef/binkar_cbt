@@ -82,7 +82,7 @@ export default function RichTextEditor({ value, onChange, placeholder = "Ketik d
   const editor = useEditor({
     extensions: [
       StarterKit,
-      Image,
+      Image.configure({ HTMLAttributes: { referrerPolicy: 'no-referrer' } }),
       Table.configure({ resizable: true }),
       TableRow,
       TableHeader,
@@ -128,16 +128,21 @@ export default function RichTextEditor({ value, onChange, placeholder = "Ketik d
   });
 
   const uploadImageToDrive = async (file: File, view: any) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('folderType', 'image');
-    formData.append('fileName', 'RichText_PasteDrop_' + file.name);
-    
     let appsScriptUrl = '';
     try {
       const savedSettings = localStorage.getItem('cbt_cms_settings');
       if(savedSettings) appsScriptUrl = JSON.parse(savedSettings).appsScriptUrl || '';
     } catch(e) {}
+    
+    if (!appsScriptUrl) {
+      alert('Silakan masukkan URL Web App Apps Script Anda di menu Pengaturan terlebih dahulu untuk otomatisasi Google Drive langsung.');
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('folderType', 'image');
+    formData.append('fileName', 'RichText_PasteDrop_' + file.name);
     formData.append('appsScriptUrl', appsScriptUrl);
     const token = localStorage.getItem('cbt_auth_token') || localStorage.getItem('token');
     
@@ -297,16 +302,21 @@ export default function RichTextEditor({ value, onChange, placeholder = "Ketik d
                     onChange={async (e) => {
                        const file = e.target.files?.[0];
                        if(file) {
-                         const formData = new FormData();
-                         formData.append('file', file);
-                         formData.append('folderType', 'image');
-                         formData.append('fileName', 'RichText_' + file.name);
-                         
                          let appsScriptUrl = '';
                          try {
                            const savedSettings = localStorage.getItem('cbt_cms_settings');
                            if(savedSettings) appsScriptUrl = JSON.parse(savedSettings).appsScriptUrl || '';
                          } catch(e) {}
+                         
+                         if (!appsScriptUrl) {
+                           alert('Silakan masukkan URL Web App Apps Script Anda di menu Pengaturan terlebih dahulu untuk otomatisasi Google Drive langsung.');
+                           return;
+                         }
+
+                         const formData = new FormData();
+                         formData.append('file', file);
+                         formData.append('folderType', 'image');
+                         formData.append('fileName', 'RichText_' + file.name);
                          formData.append('appsScriptUrl', appsScriptUrl);
                          const token = localStorage.getItem('cbt_auth_token') || localStorage.getItem('token');
                          
@@ -351,6 +361,8 @@ export default function RichTextEditor({ value, onChange, placeholder = "Ketik d
                      editor.chain().focus().setImage({ src: imageUrl }).run();
                      setShowImageModal(false);
                      setImageUrl('');
+                   } else {
+                     console.log('Image URL or editor is missing');
                    }
                  }} 
                  className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 transition"

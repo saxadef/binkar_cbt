@@ -13,6 +13,17 @@ interface ExamPageProps {
   onFinish: () => void;
 }
 
+const getSafeDriveUrl = (url: string, type: 'image' | 'audio') => {
+  if (!url) return '';
+  const idMatch = url.match(/[-\w]{25,}/);
+  const fileId = idMatch ? idMatch[0] : null;
+  if (!fileId) return url;
+  
+  if (type === 'image') return `https://drive.google.com/thumbnail?id=${fileId}&sz=w1000`;
+  if (type === 'audio') return `https://drive.google.com/uc?export=download&id=${fileId}`;
+  return url;
+};
+
 export default function ExamPage({ examId, onFinish }: ExamPageProps) {
   const [exam, setExam] = useState<Exam | null>(null);
   const [examPackage, setExamPackage] = useState<QuestionPackage | null>(null);
@@ -33,6 +44,11 @@ export default function ExamPage({ examId, onFinish }: ExamPageProps) {
 
   // Timer & Anti-Cheat States
   const [secondsLeft, setSecondsLeft] = useState(0);
+  const secondsLeftRef = useRef(0);
+  useEffect(() => {
+    secondsLeftRef.current = secondsLeft;
+  }, [secondsLeft]);
+
   const [violations, setViolations] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showKickOverlay, setShowKickOverlay] = useState(false);
@@ -322,8 +338,11 @@ export default function ExamPage({ examId, onFinish }: ExamPageProps) {
     setSelectedAnswers(nextSelected);
 
     // Kirim progress draf jawaban ke backend (auto-save realtime)
-    sessionService.saveProgress(session.sessionId, nextSelected, secondsLeft);
+    sessionService.saveProgress(session.sessionId, nextSelected, secondsLeftRef.current);
   };
+
+  // Auto-save debounce ref
+  const autoSaveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   // Mengisi Esai atau Isian Bebas
   const handleEssayChange = (val: string) => {
@@ -334,8 +353,13 @@ export default function ExamPage({ examId, onFinish }: ExamPageProps) {
     const nextSelected = { ...selectedAnswers, [q.questionId]: [val] };
     setSelectedAnswers(nextSelected);
 
-    // Auto-save draf
-    sessionService.saveProgress(session.sessionId, nextSelected, secondsLeft);
+    // Auto-save draf debounced (2 detik)
+    if (autoSaveTimeoutRef.current) {
+      clearTimeout(autoSaveTimeoutRef.current);
+    }
+    autoSaveTimeoutRef.current = setTimeout(() => {
+      sessionService.saveProgress(session.sessionId, nextSelected, secondsLeftRef.current);
+    }, 2000);
   };
 
   // Menandai ragu-ragu (Toggle flag review)
@@ -543,7 +567,8 @@ export default function ExamPage({ examId, onFinish }: ExamPageProps) {
                         {q.mediaUrl.split(',').map((url, idx) => (
                           <img 
                             key={idx}
-                            src={url.trim()} 
+                            src={getSafeDriveUrl(url.trim(), 'image')} 
+                            referrerPolicy="no-referrer"
                             alt={`Media Soal ${idx + 1}`} 
                             className="max-w-full h-auto rounded-xl shadow-sm border border-gray-200 max-h-[400px] object-contain bg-gray-50" 
                           />
@@ -560,14 +585,20 @@ export default function ExamPage({ examId, onFinish }: ExamPageProps) {
                              Sisa putar: {Math.max(0, (q.maxAudioPlays || 1) - (audioPlayCounts[q.questionId] || 0))}x
                            </span>
                         </div>
-                        <audio 
-                          controls 
-                          controlsList="nodownload noplaybackrate"
-                          src={q.mediaUrl} 
-                          className="w-full h-10"
-                          onPlay={(e) => handleAudioPlay(q.questionId, q.maxAudioPlays || 1, e)}
-                          onEnded={(e) => handleAudioEnded(q.questionId)}
-                        />
+                        <div className="flex flex-col gap-4">
+                          {q.mediaUrl.split(',').map((url, idx) => (
+                            <audio 
+                              key={idx}
+                              controls 
+                              controlsList="nodownload noplaybackrate"
+                              referrerPolicy="no-referrer"
+                              src={getSafeDriveUrl(url.trim(), 'audio')} 
+                              className="w-full h-10"
+                              onPlay={(e) => handleAudioPlay(q.questionId, q.maxAudioPlays || 1, e)}
+                              onEnded={(e) => handleAudioEnded(q.questionId)}
+                            />
+                          ))}
+                        </div>
                       </div>
                     )}
 

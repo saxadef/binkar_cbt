@@ -35,6 +35,17 @@ interface BuilderQuestion {
   stimulus?: string;
 }
 
+const getSafeDriveUrl = (url: string, type: 'image' | 'audio') => {
+  if (!url) return '';
+  const idMatch = url.match(/[-\w]{25,}/);
+  const fileId = idMatch ? idMatch[0] : null;
+  if (!fileId) return url;
+  
+  if (type === 'image') return `https://drive.google.com/thumbnail?id=${fileId}&sz=w1000`;
+  if (type === 'audio') return `https://drive.google.com/uc?export=download&id=${fileId}`;
+  return url;
+};
+
 export default function InputSoalPage({ editQuestionId, onNavigateBack }: InputSoalPageProps) {
   const [packages, setPackages] = useState<QuestionPackage[]>([]);
   const [questions, setQuestions] = useState<BuilderQuestion[]>([]);
@@ -906,13 +917,13 @@ export default function InputSoalPage({ editQuestionId, onNavigateBack }: InputS
                           {q.mediaType === 'image' ? (
                             <div className="flex flex-col gap-4">
                               {q.mediaUrl.split(',').map((url, i) => (
-                                <img key={i} src={url.trim()} alt={`Preview Soal ${i+1}`} className="max-h-48 rounded object-contain border border-gray-300 shadow-sm bg-white" />
+                                <img key={i} src={getSafeDriveUrl(url.trim(), 'image')} referrerPolicy="no-referrer" alt={`Preview Soal ${i+1}`} className="max-h-48 rounded object-contain border border-gray-300 shadow-sm bg-white" />
                               ))}
                             </div>
                           ) : q.mediaType === 'audio' ? (
                             <div className="flex flex-col gap-4">
                               {q.mediaUrl.split(',').map((url, i) => (
-                                <audio key={i} controls src={url.trim()} className="w-full h-10"></audio>
+                                <audio key={i} controls controlsList="nodownload" referrerPolicy="no-referrer" src={getSafeDriveUrl(url.trim(), 'audio')} className="w-full h-10"></audio>
                               ))}
                             </div>
                           ) : null}
