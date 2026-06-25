@@ -1,0 +1,6 @@
+{
+  "name": "LPKB BINA KARYA CBT",
+  "description": "Sistem Computer Based Test (CBT) LPKB Bina Karya dengan pengawasan real-time, anti-cheat, dan integrasi Google Apps Script + Spreadsheet.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

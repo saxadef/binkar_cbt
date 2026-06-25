@@ -1,0 +1,40 @@
+/**
+ * DRIVE.GS - CBT LPKB BINA KARYA
+ * Penyimpanan dan pengelolaan berkas media (Audio/Gambar) di Google Drive.
+ */
+
+function uploadMediaToDrive(base64Data, fileName, folderName) {
+  try {
+    // 1. Cari atau buat base folder "cbt_storage"
+    var baseFolderName = "cbt_storage";
+    var baseFolders = DriveApp.getFoldersByName(baseFolderName);
+    var baseFolder;
+    if (baseFolders.hasNext()) {
+      baseFolder = baseFolders.next();
+    } else {
+      baseFolder = DriveApp.createFolder(baseFolderName);
+    }
+    
+    // 2. Cari atau buat sub-folder (CBT Audio / CBT Gambar) di dalam cbt_storage
+    var targetFolderName = folderName || "Uncategorized";
+    var subFolders = baseFolder.getFoldersByName(targetFolderName);
+    var targetFolder;
+    if (subFolders.hasNext()) {
+      targetFolder = subFolders.next();
+    } else {
+      targetFolder = baseFolder.createFolder(targetFolderName);
+    }
+    
+    var contentType = base64Data.substring(base64Data.indexOf(":") + 1, base64Data.indexOf(";"));
+    var rawData = base64Data.substring(base64Data.indexOf(",") + 1);
+    var decoded = Utilities.base64Decode(rawData);
+    var blob = Utilities.newBlob(decoded, contentType, fileName);
+    
+    var file = targetFolder.createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    
+    return { success: true, url: file.getUrl(), downloadUrl: "https://drive.google.com/uc?export=download&id=" + file.getId() };
+  } catch(e) {
+    return { success: false, message: e.toString() };
+  }
+}
