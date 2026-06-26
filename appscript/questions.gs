@@ -8,6 +8,7 @@ function handleCreateQuestion(qObj) {
     questionId: qObj.questionId || "Q" + new Date().getTime(),
     type: qObj.type,
     text: qObj.text,
+    stimulus: qObj.stimulus || "",
     options: JSON.stringify(qObj.options || []),
     correctAnswers: JSON.stringify(qObj.correctAnswers || []),
     difficulty: qObj.difficulty || "mid",
@@ -15,9 +16,12 @@ function handleCreateQuestion(qObj) {
     category: qObj.category || "Umum",
     materi: qObj.materi || "",
     packageId: qObj.packageId,
-    packageIds: JSON.stringify(qObj.packageIds || [])
+    packageIds: JSON.stringify(qObj.packageIds || []),
+    mediaUrl: qObj.mediaUrl || "",
+    mediaType: qObj.mediaType || "none",
+    maxAudioPlays: qObj.maxAudioPlays || 1,
   });
-  
+
   if (success) {
     return { success: true, message: "Soal berhasil disimpan ke Bank Soal." };
   } else {

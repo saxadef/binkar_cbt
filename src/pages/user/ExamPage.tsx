@@ -15,11 +15,15 @@ interface ExamPageProps {
 
 const getSafeDriveUrl = (url: string, type: 'image' | 'audio') => {
   if (!url) return '';
+  
+  // If it's already a direct Google Drive link, return it as is.
+  if (url.includes('drive.google.com/uc')) return url;
+
   const idMatch = url.match(/[-\w]{25,}/);
   const fileId = idMatch ? idMatch[0] : null;
   if (!fileId) return url;
   
-  if (type === 'image') return `https://drive.google.com/thumbnail?id=${fileId}&sz=w1000`;
+  if (type === 'image') return `https://drive.google.com/uc?export=view&id=${fileId}`;
   if (type === 'audio') return `https://drive.google.com/uc?export=download&id=${fileId}`;
   return url;
 };
@@ -570,7 +574,7 @@ export default function ExamPage({ examId, onFinish }: ExamPageProps) {
                             src={getSafeDriveUrl(url.trim(), 'image')} 
                             referrerPolicy="no-referrer"
                             alt={`Media Soal ${idx + 1}`} 
-                            className="max-w-full h-auto rounded-xl shadow-sm border border-gray-200 max-h-[400px] object-contain bg-gray-50" 
+                            className="max-w-[600px] max-h-[400px] w-auto h-auto object-contain mx-auto rounded-lg shadow-sm border border-gray-200 bg-gray-50"
                           />
                         ))}
                       </div>
@@ -591,10 +595,16 @@ export default function ExamPage({ examId, onFinish }: ExamPageProps) {
                               key={idx}
                               controls 
                               controlsList="nodownload noplaybackrate"
-                              referrerPolicy="no-referrer"
                               src={getSafeDriveUrl(url.trim(), 'audio')} 
                               className="w-full h-10"
-                              onPlay={(e) => handleAudioPlay(q.questionId, q.maxAudioPlays || 1, e)}
+                              onPlay={(e) => {
+                                console.log("Audio playback initiated");
+                                handleAudioPlay(q.questionId, q.maxAudioPlays || 1, e);
+                              }}
+                              onError={(e) => {
+                                const audioUrl = getSafeDriveUrl(url.trim(), 'audio');
+                                console.error("Audio playback error for:", audioUrl, e);
+                              }}
                               onEnded={(e) => handleAudioEnded(q.questionId)}
                             />
                           ))}

@@ -3,66 +3,58 @@
  * Mesin kalkulasi nilai jawaban ujian otomatis dan esai.
  */
 
-function finishExam(sessionId, selectedAnswers) {
+function findSessionById(sessionId) {
   var ss = getSpreadsheet();
   var sessionSheet = ss.getSheetByName("sessions");
-  if (!sessionSheet) return { success: false, message: "Sheet sessions tidak ditemukan." };
-  
-  // 1. Cari baris sesi pengerjaan
-  var lastRow = sessionSheet.getLastRow();
+  var sessions = getSheetDataAsJson("sessions");
+  return sessions.find(function(s) { return String(s.sessionId) === String(sessionId); });
+}
+
+function updateSessionScore(sessionId, score, answers) {
+  var ss = getSpreadsheet();
+  var sessionSheet = ss.getSheetByName("sessions");
   var headers = sessionSheet.getRange(1, 1, 1, sessionSheet.getLastColumn()).getValues()[0];
   var sessionIdColIdx = headers.indexOf("sessionId") + 1;
-  var statusColIdx = headers.indexOf("status") + 1;
   var scoreColIdx = headers.indexOf("score") + 1;
   var answersColIdx = headers.indexOf("answers") + 1;
-  var examIdColIdx = headers.indexOf("examId") + 1;
-  var userIdColIdx = headers.indexOf("userId") + 1;
-  var usernameColIdx = headers.indexOf("username") + 1;
-  
-  var ids = sessionSheet.getRange(1, sessionIdColIdx, lastRow, 1).getValues();
+  var statusColIdx = headers.indexOf("status") + 1;
+
+  var ids = sessionSheet.getRange(2, sessionIdColIdx, sessionSheet.getLastRow() - 1, 1).getValues();
   var rowIdx = -1;
   for (var i = 0; i < ids.length; i++) {
-    if (ids[i][0] === sessionId) {
-      rowIdx = i + 1;
+    if (String(ids[i][0]) === String(sessionId)) {
+      rowIdx = i + 2;
       break;
     }
   }
+
+  if (rowIdx < 2) throw new Error('Session ID tidak ditemukan pada sheet sessions');
+
+  sessionSheet.getRange(rowIdx, scoreColIdx).setValue(score);
+  sessionSheet.getRange(rowIdx, answersColIdx).setValue(JSON.stringify(answers));
+  sessionSheet.getRange(rowIdx, statusColIdx).setValue("submitted");
+}
+
+function saveSessionAnswers(sessionId, answers) {
+    // Implementasi jika diperlukan untuk saveProgress
+}
+
+function submitSession(sessionId) {
+    // Logic utama finishExam dipindah ke sini sebagian
+}
+
+function finishExam(sessionId, selectedAnswers) {
+  var session = findSessionById(sessionId);
+  if (!session) return { success: false, message: "Sesi ujian tidak ditemukan." };
   
-  if (rowIdx === -1) {
-    return { success: false, message: "Sesi ujian tidak ditemukan." };
-  }
-  
-  var examId = sessionSheet.getRange(rowIdx, examIdColIdx).getValue();
-  var userId = sessionSheet.getRange(rowIdx, userIdColIdx).getValue();
-  var username = sessionSheet.getRange(rowIdx, usernameColIdx).getValue();
-  
-  // 2. Ambil seluruh data soal
-  var questions = getSheetDataAsJson("questions");
+  var ss = getSpreadsheet();
   var exams = getSheetDataAsJson("exams");
+  var currentExam = exams.find(function(e) { return e.examId === session.examId; });
   
-  var currentExam = null;
-  for (var e = 0; e < exams.length; e++) {
-    if (exams[e].examId === examId) {
-      currentExam = exams[e];
-      break;
-    }
-  }
+  if (!currentExam) return { success: false, message: "Konfigurasi ujian tidak ditemukan." };
   
-  if (!currentExam) {
-    return { success: false, message: "Konfigurasi ujian tidak ditemukan." };
-  }
-  
-  // Ambil daftar soal untuk paket ini
-  var examQuestions = [];
-  for (var q = 0; q < questions.length; q++) {
-    var pIds = questions[q].packageIds || [];
-    if (typeof pIds === 'string') {
-      try { pIds = JSON.parse(pIds); } catch(e) { pIds = []; }
-    }
-    if (questions[q].packageId === currentExam.packageId || (pIds && pIds.indexOf(currentExam.packageId) !== -1)) {
-      examQuestions.push(questions[q]);
-    }
-  }
+  // Ambil daftar soal untuk paket ini menggunakan helper baru
+  var examQuestions = getQuestionsByPackage(currentExam.packageId);
   
   // 3. Hitung skor otomatis
   var totalMaxScore = 0;
@@ -91,13 +83,11 @@ function finishExam(sessionId, selectedAnswers) {
     }
     
     if (type === "MCQ" || type === "TF") {
-      // Pilihan Ganda / Benar Salah
       if (userAnswer.toString().toLowerCase() === corrects[0].toString().toLowerCase()) {
         userEarnedScore += maxVal;
         if (type === "MCQ") mcqCorrect++;
       }
     } else if (type === "MA") {
-      // Pilihan Ganda Kompleks (Multi Answer)
       var isCorrect = true;
       if (Array.isArray(userAnswer)) {
         for (var a = 0; a < corrects.length; a++) {
@@ -109,17 +99,12 @@ function finishExam(sessionId, selectedAnswers) {
       }
       if (isCorrect) userEarnedScore += maxVal;
     } else if (type === "SA") {
-      // Isian Singkat (Short Answer)
       if (userAnswer.toString().trim().toLowerCase() === corrects[0].toString().trim().toLowerCase()) {
         userEarnedScore += maxVal;
       }
-    } else if (type === "ESSAY") {
-      // Esai dinilai manual oleh Guru / Instruktur. Set awal skor draf ke 0.
     }
   }
   
-  // Hitung Nilai Akhir Skala 100
-  // Hitung (Total Nilai yang Didapat / Total Bobot Nilai) * 100.
   var finalScoreScale100 = 0;
   var autoGradedMaxScore = 0;
   
@@ -136,10 +121,7 @@ function finishExam(sessionId, selectedAnswers) {
      finalScoreScale100 = Math.round((mcqCorrect / mcqTotal) * 100);
   }
   
-  // 4. Update data Sesi
-  sessionSheet.getRange(rowIdx, statusColIdx).setValue("submitted");
-  sessionSheet.getRange(rowIdx, scoreColIdx).setValue(finalScoreScale100);
-  sessionSheet.getRange(rowIdx, answersColIdx).setValue(JSON.stringify(selectedAnswers));
+  updateSessionScore(sessionId, finalScoreScale100, selectedAnswers);
 
   // 5. Catat hasil ke sheet khusus 'results'
   var resultsSheet = ss.getSheetByName("results");
@@ -150,9 +132,9 @@ function finishExam(sessionId, selectedAnswers) {
   
   var category = currentExam.category || (examQuestions.length > 0 ? examQuestions[0].category : "-");
   var packageTitle = currentExam.title || "-";
-  resultsSheet.appendRow([new Date().toISOString(), userId, username, category, packageTitle, finalScoreScale100]);
+  resultsSheet.appendRow([new Date().toISOString(), session.userId, session.username, category, packageTitle, finalScoreScale100]);
   
-  handleLogAction(userId, username, "user", "EXAM_SUBMIT", "User mengumpulkan lembar jawaban ujian ID: " + examId + ". Nilai Sementara: " + finalScoreScale100);
+  handleLogAction(session.userId, session.username, "user", "EXAM_SUBMIT", "User mengumpulkan lembar jawaban ujian ID: " + session.examId + ". Nilai Sementara: " + finalScoreScale100);
   
   return {
     success: true,

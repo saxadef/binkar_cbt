@@ -33,8 +33,18 @@ function uploadMediaToDrive(base64Data, fileName, folderName) {
     var file = targetFolder.createFile(blob);
     file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
     
-    return { success: true, url: file.getUrl(), downloadUrl: "https://drive.google.com/uc?export=download&id=" + file.getId() };
+    var fileId = file.getId();
+    var viewUrl = "https://drive.google.com/uc?export=view&id=" + fileId;
+    var downloadUrl = "https://drive.google.com/uc?export=download&id=" + fileId;
+    
+    Logger.log("UPLOAD MEDIA - FileName: " + fileName);
+    Logger.log("UPLOAD MEDIA - MimeType: " + contentType);
+    Logger.log("UPLOAD MEDIA - FileId: " + fileId);
+    Logger.log("UPLOAD MEDIA - GeneratedUrl: " + viewUrl);
+    
+    return { success: true, url: viewUrl, downloadUrl: downloadUrl };
   } catch(e) {
+    Logger.log("UPLOAD MEDIA - Error: " + e.toString());
     return { success: false, message: e.toString() };
   }
 }

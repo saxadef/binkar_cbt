@@ -69,6 +69,16 @@ async function apiFetch(endpoint: string, options: RequestInit = {}): Promise<an
 // SERVICE API MODULES
 // ==========================================
 
+
+export const mediaService = {
+  uploadMedia: async (data: { fileName: string; mimeType: string; base64Data: string }) => apiFetch('/api/media-lib/upload', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  }),
+  getAllMedia: async () => apiFetch('/api/media-lib/all', { method: 'GET' }),
+  deleteMedia: async (mediaId: string) => apiFetch(`/api/media-lib/delete/${mediaId}`, { method: 'POST' }),
+};
+
 // // 1. AUTHENTICATION SERVICES
 export const authService = {
   // Login khusus Admin / Instruktur

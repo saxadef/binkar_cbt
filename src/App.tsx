@@ -32,11 +32,12 @@ import ImportWordPage from './pages/admin/ImportWordPage';
 import ImportExcelPage from './pages/admin/ImportExcelPage';
 import SchedulingPage from './pages/admin/SchedulingPage';
 import BulkSelectionPage from './pages/admin/BulkSelectionPage';
+import MediaTestPage from './pages/admin/MediaTestPage';
 
 // ICONS
 import { 
   LayoutDashboard, Users, ShieldAlert, FolderClosed, Calendar, 
-  CheckSquare, Activity, Megaphone, FileText, Settings, LogOut, KeyRound, Sparkles
+  CheckSquare, Activity, Megaphone, FileText, Settings, LogOut, KeyRound, Sparkles, PlayCircle
 } from 'lucide-react';
 
 type UserRole = 'user' | 'admin' | null;
@@ -317,6 +318,14 @@ export default function App() {
                 <KeyRound size={14} className={activeTab === 'admins' ? 'text-white' : 'text-gray-400'} />
                 <span>Kelola Admin</span>
               </button>
+
+              <button
+                onClick={() => { setActiveTab('media-test'); setEditQuestionId(null); }}
+                className={`w-full flex items-center gap-3 px-3 py-2 rounded text-xs font-semibold transition ${activeTab === 'media-test' ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-400 hover:text-white hover:bg-gray-800/60'}`}
+              >
+                <PlayCircle size={14} className={activeTab === 'media-test' ? 'text-white' : 'text-gray-400'} />
+                <span>Uji Coba Media</span>
+              </button>
             </div>
 
           </nav>
@@ -424,6 +433,7 @@ export default function App() {
               {activeTab === 'logs' && <LogsPage />}
               {activeTab === 'settings' && <SettingsPage />}
               {activeTab === 'login-settings' && <LoginSettingsPanel />}
+              {activeTab === 'media-test' && <MediaTestPage />}
             </div>
           )}
 

@@ -49,18 +49,19 @@ export default function ImportExcelPage() {
       // Sisipkan baris header kosong di awal agar sejajar dengan asumsi indeks parseExcelQuestions
       rows.unshift([]); 
 
-      const parsed = parseExcelQuestions(rows, selectedPkgId);
-      if (parsed.length === 0) {
+      const parsed = parseExcelQuestions(rows);
+      if (parsed.questions.length === 0) {
         setError('Gagal membaca data Excel. Periksa kembali struktur pemisah kolom (TAB atau Koma).');
         return;
       }
 
       // Simpan butir soal ke database
-      for (const q of parsed) {
+      for (const q of parsed.questions) {
+        q.packageIds = [selectedPkgId];
         await questionService.createQuestion(q);
       }
 
-      setReport({ success: true, count: parsed.length });
+      setReport({ success: true, count: parsed.questions.length });
       setInputText('');
     } catch (err: any) {
       setError(err.message || 'Gagal menyimpan hasil impor soal.');

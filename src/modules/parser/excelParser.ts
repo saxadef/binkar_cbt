@@ -8,10 +8,11 @@ import { Question } from '../../types';
 /**
  * Mengonversi baris sheet Excel (Array of Array) menjadi kumpulan objek Soal
  */
-export function parseExcelQuestions(rows: any[][], packageId: string): Question[] {
+export function parseExcelQuestions(rows: any[][]): { questions: Question[], relations: { questionId: string, packageId: string }[] } {
   const questions: Question[] = [];
+  const relations: { questionId: string, packageId: string }[] = [];
   
-  // Mengasumsikan indeks kolom: 0=Jenis, 1=Teks, 2=OpsiA, 3=OpsiB, 4=OpsiC, 5=OpsiD, 6=Kunci, 7=Kategori, 8=Bobot
+  // Mengasumsikan indeks kolom: 0=Jenis, 1=Teks, 2=OpsiA, 3=OpsiB, 4=OpsiC, 5=OpsiD, 6=Kunci, 7=Kategori, 8=Bobot, 9=PackageId
   for (let i = 1; i < rows.length; i++) { // Lewati baris header pertama
     const row = rows[i];
     if (!row || row.length < 2 || !row[1]) continue;
@@ -27,9 +28,12 @@ export function parseExcelQuestions(rows: any[][], packageId: string): Question[
     const correctAnswers = row[6] ? [row[6].toString().trim()] : [];
     const category = row[7] ? row[7].toString().trim() : 'Umum';
     const score = row[8] ? Number(row[8]) : 10;
+    const packageId = row[9] ? row[9].toString().trim() : '';
+
+    const questionId = `Q_XL_${new Date().getTime()}_${i}`;
 
     questions.push({
-      questionId: `Q_XL_${new Date().getTime()}_${i}`,
+      questionId,
       type,
       text,
       options,
@@ -38,10 +42,13 @@ export function parseExcelQuestions(rows: any[][], packageId: string): Question[
       score,
       category,
       materi: 'Materi Impor Excel',
-      packageId,
       order: i
     });
+
+    if (packageId) {
+      relations.push({ questionId, packageId });
+    }
   }
 
-  return questions;
+  return { questions, relations };
 }

@@ -39,17 +39,18 @@ export default function ImportWordPage() {
 
     try {
       const parsed = parseWordQuestions(inputText, selectedPkgId);
-      if (parsed.length === 0) {
+      if (parsed.questions.length === 0) {
         setError('Gagal mengenali butir soal. Pastikan menyertakan penanda "SOAL:" diikuti pilihan jawaban.');
         return;
       }
 
       // Simpan butir soal ke database local
-      for (const q of parsed) {
+      for (const q of parsed.questions) {
+        q.packageIds = [selectedPkgId];
         await questionService.createQuestion(q);
       }
 
-      setReport({ success: true, count: parsed.length });
+      setReport({ success: true, count: parsed.questions.length });
       setInputText('');
     } catch (err: any) {
       setError(err.message || 'Gagal menyimpan hasil impor soal.');

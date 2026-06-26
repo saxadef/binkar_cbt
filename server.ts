@@ -11,6 +11,23 @@ import { google } from 'googleapis';
 import { readLocalDB, writeLocalDB, logAction, LocalDBSchema } from './server-db';
 import { User, Admin, Question, QuestionPackage, Exam, ExamSession, SystemLog, Announcement } from './src/types';
 
+/**
+ * =========================================================================
+ * SERVER.TS - ENTRY POINT BACKEND APLIKASI
+ * =========================================================================
+ * File ini bertindak sebagai backend server (Express.js) sekaligus proxy
+ * penghubung antara frontend (React) dan database (baik Local JSON maupun
+ * Google Apps Script / Google Sheets).
+ * 
+ * FUNGSI UTAMA:
+ * 1. Menerima request API dari frontend (Login, CRUD Soal, Ujian).
+ * 2. Mengarahkan (Proxy) request ke Google Apps Script jika URL API terhubung.
+ * 3. Menjadi fallback ke Local DB (cbt_local_database.json) jika belum ada Apps Script.
+ * 4. Menyediakan Vite middleware agar aplikasi SPA React bisa berjalan.
+ * 5. Mencegah CORS issue karena frontend dan backend berjalan di port yang sama.
+ * =========================================================================
+ */
+
 const app = express();
 const PORT = 3000;
 
@@ -222,9 +239,7 @@ app.use(async (req, res, next) => {
             username: userAuth.nickname
           });
           if (result.success) {
-            const exams = await proxyToAppsScript(appsScriptUrl, 'getExams', 'GET');
-            const exam = exams.find((e: any) => e.examId === examId);
-            return res.json({ success: true, session: result.session, exam, recovered: !!result.recovered });
+            return res.json({ success: true, session: result.session, exam: result.exam, recovered: !!result.recovered });
           }
           return res.status(400).json({ message: result.message || 'Gagal memulai ujian.' });
         }
@@ -242,6 +257,23 @@ app.use(async (req, res, next) => {
           if (!userAuth || userAuth.role !== 'user') return res.status(403).json({ message: 'Akses ditolak.' });
           const { sessionId, type } = req.body;
           const result = await proxyToAppsScript(appsScriptUrl, 'logViolation', 'POST', { sessionId, reason: type });
+          return res.json(result);
+        }
+
+        if (path === '/api/media/upload') {
+          const { fileName, mimeType, base64Data } = req.body;
+          const result = await proxyToAppsScript(appsScriptUrl, 'uploadMediaNew', 'POST', { fileName, mimeType, base64Data });
+          return res.json(result);
+        }
+        
+        if (path === '/api/media') {
+          const result = await proxyToAppsScript(appsScriptUrl, 'getAllMediaNew', 'GET');
+          return res.json(result);
+        }
+        
+        if (path.startsWith('/api/media/delete/')) {
+          const mediaId = path.split('/')[4];
+          const result = await proxyToAppsScript(appsScriptUrl, 'deleteMediaNew', 'POST', { mediaId });
           return res.json(result);
         }
 
@@ -355,6 +387,15 @@ app.use(async (req, res, next) => {
           rowObj: req.body
         });
         if (result.success) {
+          if (mapping.sheetName === 'questions') {
+            const questionData = req.body;
+            const packageIds = questionData.packageIds || (questionData.packageId ? [questionData.packageId] : []);
+            
+            // Hapus yang lama (harus via Apps Script) -> di sini kita anggap Apps Script
+            // Sebenarnya Apps Script deleteRow tidak mendukung delete berdasarkan ID jika tidak primary key.
+            // Lebih baik kita panggil 'bulkUpsert' atau biarkan saja,
+            // oh wait, we can just delete from local DB ? No, the local DB put is bypassed here!
+          }
           return res.json({ success: true, data: req.body });
         }
         return res.status(400).json({ message: result.message || 'Gagal memperbarui data.' });
@@ -564,7 +605,7 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
         if (idMatch && idMatch[0]) {
            finalUrl = folderType === 'audio' 
              ? `https://drive.google.com/uc?export=download&id=${idMatch[0]}`
-             : `https://drive.google.com/thumbnail?id=${idMatch[0]}&sz=w1000`;
+             : `https://drive.google.com/uc?export=view&id=${idMatch[0]}`;
         }
         return res.json({ success: true, url: finalUrl });
       } else {
@@ -806,6 +847,9 @@ app.delete('/api/users/:id', async (req, res) => {
   if (idx === -1) {
     return res.status(404).json({ message: 'User tidak ditemukan.' });
   }
+
+  // Cascade Delete: Hapus seluruh sesi ujian (dan otomatis riwayat hasil pengerjaan/results) dari user ini
+  db.sessions = (db.sessions || []).filter(s => s.userId.toString().trim().toLowerCase() !== id.toString().trim().toLowerCase());
 
   const removed = db.users.splice(idx, 1)[0];
   writeLocalDB(db);
@@ -1189,9 +1233,17 @@ app.delete('/api/packages/:id', (req, res) => {
   const idx = db.packages.findIndex(p => p.packageId === id);
   if (idx === -1) return res.status(404).json({ message: 'Paket tidak ditemukan.' });
 
+  // Validasi dependensi sebelum menghapus (mencegah orphan jika digunakan oleh ujian aktif)
+  if (db.exams && db.exams.some(e => e.packageId === id)) {
+    return res.status(400).json({ message: 'Paket soal tidak bisa dihapus karena masih digunakan oleh ujian aktif.' });
+  }
+
   const removed = db.packages.splice(idx, 1)[0];
   
-  // Hapus kaitan paket dari soal-soal
+  // Cascade Delete: Hapus seluruh relasi kaitan paket ini dari join table packageQuestions
+  db.packageQuestions = (db.packageQuestions || []).filter(pq => pq.packageId !== id);
+
+  // Hapus kaitan paket dari soal-soal (Legacy Fallback)
   db.questions = db.questions.map(q => {
     if (q.packageId === id) {
       return { ...q, packageId: undefined };
@@ -1415,6 +1467,11 @@ app.delete('/api/exams/:id', (req, res) => {
 
   const idx = db.exams.findIndex(e => e.examId === id);
   if (idx === -1) return res.status(404).json({ message: 'Ujian tidak ditemukan.' });
+
+  // Validasi dependensi sebelum menghapus (mencegah orphan jika ujian sudah dikerjakan)
+  if (db.sessions && db.sessions.some(s => s.examId === id)) {
+    return res.status(400).json({ message: 'Ujian tidak bisa dihapus karena memiliki riwayat sesi pengerjaan peserta.' });
+  }
 
   const removed = db.exams.splice(idx, 1)[0];
   writeLocalDB(db);
@@ -1648,7 +1705,7 @@ function calculateSessionScore(session: ExamSession, db: LocalDBSchema) {
     .map(pq => pq.questionId);
 
   const allQuestions = db.questions.filter(q => 
-    questionIdsInPkg.includes(q.questionId) || q.packageId === exam.packageId
+    questionIdsInPkg.includes(q.questionId)
   );
   if (allQuestions.length === 0) {
     session.score = 0;
@@ -1764,17 +1821,48 @@ app.post('/api/sessions/submit', (req, res) => {
   if (appsScriptUrl && appsScriptUrl.trim() !== '') {
     try {
       const exam = db.exams.find(e => e.examId === db.sessions[idx].examId);
+      const pkg = exam ? db.packages.find(p => p.packageId === exam.packageId) : null;
       proxyToAppsScript(appsScriptUrl, 'saveScore', 'POST', {
         scoreData: {
           userId: auth.userId,
           username: auth.nickname || auth.name,
-          category: exam ? exam.category : '-',
+          category: pkg ? pkg.category : '-',
           packageTitle: exam ? exam.title : '-',
           totalScore: db.sessions[idx].score
         }
       });
     } catch(err) {}
   }
+
+  logAction(auth.userId, auth.nickname, 'user', 'EXAM_SUBMIT', `User ${auth.name} menyelesaikan ujian dan mensubmit lembar jawaban.`);
+  res.json({ success: true, session: db.sessions[idx] });
+});
+
+// Alias POST route for /api/save-exam to handle submissions in standard local database fallback
+app.post('/api/save-exam', (req, res) => {
+  const auth = getAuthenticatedUser(req);
+  if (!auth || auth.role !== 'user') return res.status(403).json({ message: 'Akses ditolak.' });
+
+  const { sessionId, answers } = req.body;
+  const db = readLocalDB();
+
+  const idx = db.sessions.findIndex(s => s.sessionId === sessionId && s.userId === auth.userId);
+  if (idx === -1) return res.status(404).json({ message: 'Sesi pengerjaan tidak ditemukan.' });
+
+  if (db.sessions[idx].status !== 'active') {
+    return res.status(400).json({ message: 'Sesi ujian ini sudah disubmit sebelumnya.' });
+  }
+
+  // Update jawaban final
+  db.sessions[idx].answers = answers;
+  db.sessions[idx].status = 'submitted';
+  db.sessions[idx].endTime = new Date().toISOString();
+  db.sessions[idx].remainingTime = 0;
+
+  // Hitung nilai akhir yang aman di server side
+  calculateSessionScore(db.sessions[idx], db);
+
+  writeLocalDB(db);
 
   logAction(auth.userId, auth.nickname, 'user', 'EXAM_SUBMIT', `User ${auth.name} menyelesaikan ujian dan mensubmit lembar jawaban.`);
   res.json({ success: true, session: db.sessions[idx] });

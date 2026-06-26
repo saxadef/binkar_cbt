@@ -9,9 +9,11 @@ function handleStartExam(examId, userId, username) {
   // Ambil sisa waktu default dari exam config
   var exams = getSheetDataAsJson("exams");
   var examTimer = 60; // default 60 menit
+  var exam = null;
   for (var i = 0; i < exams.length; i++) {
     if (exams[i].examId === examId) {
       examTimer = Number(exams[i].timer);
+      exam = exams[i];
       break;
     }
   }
@@ -35,7 +37,7 @@ function handleStartExam(examId, userId, username) {
   
   if (success) {
     handleLogAction(userId, username, "user", "EXAM_START", "User memulai sesi ujian ID: " + examId);
-    return { success: true, session: newSession };
+    return { success: true, session: newSession, exam: exam };
   } else {
     return { success: false, message: "Gagal membuat sesi ujian baru." };
   }

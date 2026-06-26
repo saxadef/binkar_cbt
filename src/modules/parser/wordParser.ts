@@ -8,8 +8,9 @@ import { Question } from '../../types';
 /**
  * Parsing teks/raw string dari file DOCX menjadi kumpulan Soal CBT
  */
-export function parseWordQuestions(rawText: string, packageId: string): Question[] {
+export function parseWordQuestions(rawText: string, packageId: string): { questions: Question[], relations: { questionId: string, packageId: string }[] } {
   const questions: Question[] = [];
+  const relations: { questionId: string, packageId: string }[] = [];
   
   // Simulasi pemecahan butir soal berdasarkan separator tertentu (misal: "SOAL:")
   const blocks = rawText.split(/(?=SOAL:)/gi);
@@ -34,8 +35,9 @@ export function parseWordQuestions(rawText: string, packageId: string): Question
     });
 
     if (text) {
+      const questionId = `Q_WORD_${new Date().getTime()}_${index}`;
       questions.push({
-        questionId: `Q_WORD_${new Date().getTime()}_${index}`,
+        questionId,
         type: options.length > 0 ? 'MCQ' : 'SA',
         text,
         options,
@@ -44,11 +46,13 @@ export function parseWordQuestions(rawText: string, packageId: string): Question
         score: 10,
         category: 'Impor Word',
         materi: 'Materi Impor',
-        packageId,
         order: index + 1
       });
+      if (packageId) {
+        relations.push({ questionId, packageId });
+      }
     }
   });
 
-  return questions;
+  return { questions, relations };
 }

@@ -24,13 +24,22 @@ export interface Question {
   score?: number;            // Bobot nilai manual untuk soal ini (bisa kosong untuk manual scoring default)
   category: string;          // Kategori (misal: "Matematika", "Bahasa Inggris")
   materi: string;            // Materi pembelajaran terkait
-  packageId?: string;        // Paket soal yang menampung soal ini (opsional)
-  packageIds?: string[];     // Daftar paket soal yang dikaitkan (relasi join table)
+  /** @deprecated Use packageQuestions table instead */
+  packageId?: string;        
+  /** @deprecated Use packageQuestions table instead */
+  packageIds?: string[];     
   mediaUrl?: string;         // URL Media Gambar / Audio jika ada
   mediaType?: 'image' | 'audio' | 'none'; // Jenis media yang dilampirkan
   maxAudioPlays?: number;    // Batas pemutaran audio (untuk listening)
   stimulus?: string;         // Teks Bacaan / Wacana bersayap untuk beberapa soal
   order?: number;            // Urutan soal di dalam paket
+}
+
+export interface PackageQuestion {
+  relationId: string;
+  packageId: string;
+  questionId: string;
+  createdAt: string;
 }
 
 export interface QuestionPackage {
