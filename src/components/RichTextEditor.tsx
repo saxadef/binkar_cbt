@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from 'react';
+import { mediaService } from '../services/api';
 import { useEditor, EditorContent, Extension } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Image from '@tiptap/extension-image';
@@ -128,42 +129,30 @@ export default function RichTextEditor({ value, onChange, placeholder = "Ketik d
   });
 
   const uploadImageToDrive = async (file: File, view: any) => {
-    let appsScriptUrl = '';
-    try {
-      const savedSettings = localStorage.getItem('cbt_cms_settings');
-      if(savedSettings) appsScriptUrl = JSON.parse(savedSettings).appsScriptUrl || '';
-    } catch(e) {}
-    
-    if (!appsScriptUrl) {
-      alert('Silakan masukkan URL Web App Apps Script Anda di menu Pengaturan terlebih dahulu untuk otomatisasi Google Drive langsung.');
-      return;
-    }
-
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('folderType', 'image');
-    formData.append('fileName', 'RichText_PasteDrop_' + file.name);
-    formData.append('appsScriptUrl', appsScriptUrl);
-    const token = localStorage.getItem('cbt_auth_token') || localStorage.getItem('token');
-    
-    try {
-        const response = await fetch('/api/upload', {
-            method: 'POST',
-            body: formData,
-            headers: { 'Authorization': `Bearer ${token || ''}` }
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = async () => {
+      const dataUrl = reader.result as string;
+      const base64Data = dataUrl.split(',')[1];
+      try {
+        const data = await mediaService.uploadMedia({
+          fileName: 'RichText_PasteDrop_' + file.name,
+          mimeType: file.type,
+          base64Data
         });
-        const data = await response.json();
         if (data.success && data.url) {
-            const { schema } = view.state;
-            const node = schema.nodes.image.create({ src: data.url });
-            const transaction = view.state.tr.replaceSelectionWith(node);
-            view.dispatch(transaction);
+          const { schema } = view.state;
+          const node = schema.nodes.image.create({ src: data.url });
+          const transaction = view.state.tr.replaceSelectionWith(node);
+          view.dispatch(transaction);
         } else {
-            alert('Gagal mengunggah gambar yang dipaste: ' + data.message);
+          alert('Gagal mengunggah gambar: ' + (data.message || ''));
         }
-    } catch (err) {
+      } catch (err: any) {
         console.error(err);
-    }
+        alert('Gagal mengunggah gambar: ' + err.message);
+      }
+    };
   };
 
   const addImage = useCallback(() => {
@@ -302,41 +291,29 @@ export default function RichTextEditor({ value, onChange, placeholder = "Ketik d
                     onChange={async (e) => {
                        const file = e.target.files?.[0];
                        if(file) {
-                         let appsScriptUrl = '';
-                         try {
-                           const savedSettings = localStorage.getItem('cbt_cms_settings');
-                           if(savedSettings) appsScriptUrl = JSON.parse(savedSettings).appsScriptUrl || '';
-                         } catch(e) {}
-                         
-                         if (!appsScriptUrl) {
-                           alert('Silakan masukkan URL Web App Apps Script Anda di menu Pengaturan terlebih dahulu untuk otomatisasi Google Drive langsung.');
-                           return;
-                         }
-
-                         const formData = new FormData();
-                         formData.append('file', file);
-                         formData.append('folderType', 'image');
-                         formData.append('fileName', 'RichText_' + file.name);
-                         formData.append('appsScriptUrl', appsScriptUrl);
-                         const token = localStorage.getItem('cbt_auth_token') || localStorage.getItem('token');
-                         
-                         try {
-                             alert('Sedang mengunggah gambar...');
-                             const response = await fetch('/api/upload', {
-                                 method: 'POST',
-                                 body: formData,
-                                 headers: { 'Authorization': `Bearer ${token || ''}` }
-                             });
-                             const data = await response.json();
-                             if (data.success) {
-                                 setImageUrl(data.url);
-                                 alert('Gambar berhasil diunggah!');
-                             } else {
-                                 alert('Gagal mengunggah: ' + data.message);
-                             }
-                         } catch (err) {
-                             alert('Error saat mengunggah gambar.');
-                         }
+                         const reader = new FileReader();
+                         reader.readAsDataURL(file);
+                         reader.onload = async () => {
+                           const dataUrl = reader.result as string;
+                           const base64Data = dataUrl.split(',')[1];
+                           try {
+                               alert('Sedang mengunggah gambar...');
+                               const data = await mediaService.uploadMedia({
+                                   fileName: 'RichText_' + file.name,
+                                   mimeType: file.type,
+                                   base64Data
+                               });
+                               if (data.success && data.url) {
+                                   setImageUrl(data.url);
+                                   alert('Gambar berhasil diunggah!');
+                               } else {
+                                   alert('Gagal mengunggah: ' + (data.message || ''));
+                               }
+                           } catch (err: any) {
+                               console.error(err);
+                               alert('Error saat mengunggah gambar: ' + err.message);
+                           }
+                         };
                        }
                     }} 
                     className="text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer" 

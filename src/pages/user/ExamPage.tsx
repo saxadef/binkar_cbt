@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { examService, sessionService, questionService, packageService } from '../../services/api';
+import { useAntiCheat } from '../../security/antiCheat';
 import { Exam, ExamSession, Question, QuestionPackage } from '../../types';
 import { Clock, ShieldAlert, ChevronLeft, ChevronRight, CheckSquare, Flag, ArrowRight, AlertTriangle, Eye, ShieldCheck, Maximize } from 'lucide-react';
 
@@ -227,91 +228,55 @@ export default function ExamPage({ examId, onFinish }: ExamPageProps) {
     return () => clearInterval(interval);
   }, [loading, session, showKickOverlay]);
 
-  // ANTI-CHEAT: FULLSCREEN, VISIBILITY/TAB SWITCH & COPY PASTE PREVENTION
-  useEffect(() => {
-    if (loading || !session || !exam || !exam.antiCheat || showKickOverlay) return;
-
-    // 1. Deteksi Ganti Tab / Blur Jendela Browser
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        triggerViolation('Berpindah tab atau meninggalkan jendela lembar ujian.');
+  // INTEGRATED MODULAR ANTI-CHEAT SUBSYSTEM ENGINE
+  const {
+    violations: activeViolations,
+    isFullscreen: isFull,
+    isLocked,
+    requestFullscreen: enterFullscreen,
+  } = useAntiCheat({
+    sessionId: (loading || !session) ? null : session.sessionId,
+    examId: (loading || !exam) ? null : exam.examId,
+    userId: (loading || !session) ? null : session.userId,
+    username: (loading || !session) ? null : session.username,
+    customConfig: {
+      general: {
+        enabled: !!(exam?.antiCheat),
+        mode: 'strict',
+        profile: 'CBT_OFFICIAL',
+        allowCustomProfile: false,
+        enableRuntimeValidation: true,
+        enableRuleEngine: true,
+        enableHeartbeat: true,
+        enableRecovery: true,
+        enableRealtimeSync: true,
+        enableServerValidation: true,
+        enableLocalValidation: true,
+        enableOfflineDetection: true,
+        enableIntegrityCheck: true,
       }
-    };
-
-    // 2. Deteksi Keluar Fullscreen
-    const handleFullscreenChange = () => {
-      const isCurrentlyFull = !!(document.fullscreenElement || (document as any).webkitFullscreenElement || (document as any).mozFullScreenElement);
-      setIsFullscreen(isCurrentlyFull);
-      if (!isCurrentlyFull) {
-        triggerViolation('Keluar dari tampilan layar penuh (Fullscreen mode).');
-      }
-    };
-
-    // 3. Blokir Klik Kanan (Context Menu)
-    const handleContextMenu = (e: MouseEvent) => {
-      e.preventDefault();
-      triggerViolation('Mencoba melakukan klik kanan.');
-    };
-
-    // 4. Blokir Copy Paste (Salin Tempel)
-    const handleCopy = (e: ClipboardEvent) => {
-      e.preventDefault();
-      triggerViolation('Mencoba menyalin (copy) konten soal.');
-    };
-    const handlePaste = (e: ClipboardEvent) => {
-      e.preventDefault();
-      triggerViolation('Mencoba menempel (paste) tulisan.');
-    };
-
-    // Daftarkan event listener
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
-    document.addEventListener('contextmenu', handleContextMenu);
-    document.addEventListener('copy', handleCopy);
-    document.addEventListener('paste', handlePaste);
-
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
-      document.removeEventListener('contextmenu', handleContextMenu);
-      document.removeEventListener('copy', handleCopy);
-      document.removeEventListener('paste', handlePaste);
-    };
-  }, [loading, session, exam, showKickOverlay]);
-
-  // Fungsi mencatat pelanggaran (Violation Handler)
-  const triggerViolation = async (reason: string) => {
-    if (!session) return;
-    
-    // Tingkatkan counter pelanggaran
-    const nextViolations = violationsRef.current + 1;
-    setViolations(nextViolations);
-    
-    // Log pelanggaran ke server
-    await sessionService.logViolation(session.sessionId, reason);
-
-    showToast(`⚠️ PERINGATAN ANTI-CHEAT (${nextViolations}/3):\nPelanggaran terdeteksi: ${reason}\n\nPerhatian: Jika Anda melanggar sebanyak 3 kali, Anda akan langsung DIDISKUALIFIKASI otomatis dari ujian ini.`);
-
-    if (nextViolations >= 3) {
-      // Ditendang dari ujian otomatis
+    },
+    onWarning: (reason, count) => {
+      setViolations(count);
+      showToast(`⚠️ PERINGATAN ANTI-CHEAT (${count}/3):\nPelanggaran terdeteksi: ${reason}\n\nPerhatian: Jika Anda melanggar sebanyak 3 kali, Anda akan langsung DIDISKUALIFIKASI otomatis dari ujian ini.`);
+    },
+    onKick: () => {
       setShowKickOverlay(true);
-    }
-  };
+    },
+    onSubmit: () => {
+      handleForceAutoSubmit();
+    },
+    onLock: (locked) => {
+      // Locked state handled internally or customized
+    },
+    onSyncViolationOnline: async (sessId, reason) => {
+      return sessionService.logViolation(sessId, reason);
+    },
+  });
 
-  // Memaksa Mode Layar Penuh (Request Fullscreen)
-  const enterFullscreen = () => {
-    const docEl = document.documentElement;
-    const req = docEl.requestFullscreen || (docEl as any).webkitRequestFullscreen || (docEl as any).mozRequestFullScreen || (docEl as any).msRequestFullscreen;
-    if (req) {
-      req.call(docEl).then(() => {
-        setIsFullscreen(true);
-      }).catch((e) => {
-        console.error('Gagal memaksa fullscreen:', e);
-      });
-    }
-  };
+  useEffect(() => {
+    setIsFullscreen(isFull);
+  }, [isFull]);
 
   // Aktivitas terdeteksi
   const registerUserActivity = () => {

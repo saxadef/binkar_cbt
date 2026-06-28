@@ -21,10 +21,12 @@ export interface LocalDBSchema {
   logs: SystemLog[];
   announcements: Announcement[];
   packageQuestions: { packageId: string; questionId: string; order?: number }[];
+  antiCheat: any[];
 }
 
 // Data awal (Seed Data) agar aplikasi tidak kosong saat pertama kali dibuka
 const SEED_DATA: LocalDBSchema = {
+  antiCheat: [],
   users: [
     { userId: '1001', name: 'Budi Santoso', nickname: 'Budi', role: 'user', status: 'active' },
     { userId: '1002', name: 'Siti Aminah', nickname: 'Siti', role: 'user', status: 'active' },
@@ -252,6 +254,11 @@ export function readLocalDB(): LocalDBSchema {
         }
       });
       // Simpan database hasil migrasi
+      fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2), 'utf8');
+    }
+
+    if (!db.antiCheat) {
+      db.antiCheat = [];
       fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2), 'utf8');
     }
     return db;

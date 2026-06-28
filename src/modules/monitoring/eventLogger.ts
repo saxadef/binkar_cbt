@@ -10,12 +10,8 @@ import { logService } from '../../services/api';
  */
 export async function logSystemEvent(userId: string, username: string, role: string, action: string, details: string): Promise<void> {
   try {
-    // Pada model mock/real, log disimpan via API POST
-    await fetch('/api/logs/add', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, username, role, action, details, timestamp: new Date().toISOString() })
-    });
+    // Gunakan logService client-side murni yang mendukung Google Sheets & LocalStorage
+    await logService.addLog({ userId, username, role, action, details });
   } catch (err) {
     console.error('Gagal menyimpan log aktivitas audit:', err);
   }

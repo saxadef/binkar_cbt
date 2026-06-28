@@ -6,6 +6,7 @@
 import React, { useState, useEffect } from 'react';
 import { GlobalSettings } from '../../types';
 import { getCmsSettings, saveCmsSettings, DEFAULT_SVG_LOGO } from '../../config/cms';
+import { dbService } from '../../services/api';
 import { Save, Upload, Link, Check, RefreshCw, Trash2, HelpCircle, Plus, Edit2, KeyRound, Key, Sliders } from 'lucide-react';
 
 export default function SettingsPage() {
@@ -46,17 +47,10 @@ export default function SettingsPage() {
     setSettings({ ...settings, websiteLogo: DEFAULT_SVG_LOGO });
   };
 
-    const handleSyncDB = async () => {
+  const handleSyncDB = async () => {
     if (!confirm('Apakah Anda yakin ingin menyinkronkan struktur database dengan Spreadsheet? Ini tidak akan menghapus data yang ada, tetapi akan memperbarui kolom yang kurang.')) return;
     try {
-      const token = localStorage.getItem('token');
-      const response = await fetch('/api/setup', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-      const data = await response.json();
+      const data = await dbService.syncDatabase();
       if (data.success) {
         alert('Sinkronisasi berhasil: ' + data.message);
       } else {

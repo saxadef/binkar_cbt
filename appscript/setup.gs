@@ -45,7 +45,8 @@ function setupDatabase() {
     "sessions": ["sessionId", "examId", "userId", "username", "startTime", "remainingTime", "status", "score", "feedback", "answers", "violations", "warnings"],
     "logs": ["logId", "userId", "username", "role", "action", "timestamp", "details"],
     "announcements": ["id", "title", "content", "date", "active"],
-    "scores": ["Timestamp", "UserId", "Username", "ExamCategory", "ExamPackage", "TotalScore"]
+    "scores": ["Timestamp", "UserId", "Username", "ExamCategory", "ExamPackage", "TotalScore"],
+    "AntiCheat": ["violationId", "sessionId", "examId", "userId", "username", "rule", "module", "severity", "action", "count", "timestamp", "device", "browser", "platform", "details", "status"]
   };
 
   for (var sheetName in sheetsConfig) {

@@ -5,6 +5,8 @@
 
 import express from 'express';
 import path from 'path';
+import fs from 'fs';
+import { Readable } from 'stream';
 import { createServer as createViteServer } from 'vite';
 import multer from 'multer';
 import { google } from 'googleapis';
@@ -139,6 +141,16 @@ app.post('/api/setup', async (req, res) => {
   }
 });
 
+// In-memory local media store for fallback mode
+let localMediaList: any[] = [];
+
+// Ensure public/uploads directory exists and serve it
+const uploadDir = path.join(process.cwd(), 'public', 'uploads');
+if (!fs.existsSync(uploadDir)) {
+  fs.mkdirSync(uploadDir, { recursive: true });
+}
+app.use('/uploads', express.static(path.join(process.cwd(), 'public', 'uploads')));
+
 // Middleware Database Proxy untuk menyambungkan Google Sheet secara transparan dan real-time
 app.use(async (req, res, next) => {
   const appsScriptUrl = req.headers['x-apps-script-url'] as string;
@@ -218,7 +230,157 @@ app.use(async (req, res, next) => {
     }
   }
 
-  // Handle database POST / PUT / DELETE endpoints
+  // Handle custom POST endpoints regardless of mapping
+  if (req.method === 'POST') {
+    if (path === '/api/sessions/start') {
+      const userAuth = getAuthenticatedUser(req);
+      if (!userAuth || userAuth.role !== 'user') return res.status(403).json({ message: 'Hanya peserta terdaftar yang bisa mengerjakan.' });
+      const { examId } = req.body;
+      try {
+        const result = await proxyToAppsScript(appsScriptUrl, 'startExam', 'POST', {
+          examId,
+          userId: userAuth.userId,
+          username: userAuth.nickname
+        });
+        if (result.success) {
+          return res.json({ success: true, session: result.session, exam: result.exam, recovered: !!result.recovered });
+        }
+        return res.status(400).json({ message: result.message || 'Gagal memulai ujian.' });
+      } catch (err: any) {
+        return res.status(500).json({ message: err.message });
+      }
+    }
+
+    if (path === '/api/sessions/save-progress') {
+      const userAuth = getAuthenticatedUser(req);
+      if (!userAuth || userAuth.role !== 'user') return res.status(403).json({ message: 'Akses ditolak.' });
+      const { sessionId, answers, remainingTime } = req.body;
+      try {
+        const result = await proxyToAppsScript(appsScriptUrl, 'saveProgress', 'POST', { sessionId, answers, remainingTime });
+        return res.json(result);
+      } catch (err: any) {
+        return res.status(500).json({ message: err.message });
+      }
+    }
+
+    if (path === '/api/sessions/log-violation') {
+      const userAuth = getAuthenticatedUser(req);
+      if (!userAuth || userAuth.role !== 'user') return res.status(403).json({ message: 'Akses ditolak.' });
+      const { sessionId, type } = req.body;
+      try {
+        const result = await proxyToAppsScript(appsScriptUrl, 'logViolation', 'POST', { sessionId, reason: type });
+        return res.json(result);
+      } catch (err: any) {
+        return res.status(500).json({ message: err.message });
+      }
+    }
+
+    if (path === '/api/media/upload' || path === '/api/media-lib/upload') {
+      const { fileName, mimeType, base64Data } = req.body;
+      try {
+        const result = await proxyToAppsScript(appsScriptUrl, 'uploadMediaNew', 'POST', { fileName, mimeType, base64Data });
+        return res.json(result);
+      } catch (err: any) {
+        return res.status(500).json({ message: err.message });
+      }
+    }
+
+    if (path === '/api/save-exam') {
+      const userAuth = getAuthenticatedUser(req);
+      if (!userAuth || userAuth.role !== 'user') return res.status(403).json({ message: 'Akses ditolak.' });
+      const { sessionId, answers } = req.body;
+      try {
+        const result = await proxyToAppsScript(appsScriptUrl, 'finishExam', 'POST', { sessionId, answers });
+        return res.json(result);
+      } catch (err: any) {
+        return res.status(500).json({ message: err.message });
+      }
+    }
+
+    if (path === '/api/sessions/grade') {
+      const { sessionId, score, feedback } = req.body;
+      try {
+        const result = await proxyToAppsScript(appsScriptUrl, 'updateRow', 'POST', {
+           sheetName: 'sessions',
+           idKey: 'sessionId',
+           idValue: sessionId,
+           rowObj: { score, feedback, isCorrected: true }
+        });
+        return res.json(result);
+      } catch (err: any) {
+        return res.status(500).json({ message: err.message });
+      }
+    }
+
+    if (path === '/api/questions/bulk-save') {
+      const { questions } = req.body;
+      try {
+        for (const q of questions) {
+          if (!q.questionId) {
+            q.questionId = 'Q_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+          }
+          if (!q.packageIds || q.packageIds.length === 0) {
+            q.packageIds = q.packageId ? [q.packageId] : [];
+          }
+        }
+        
+        const result = await proxyToAppsScript(appsScriptUrl, 'bulkUpsert', 'POST', {
+          sheetName: 'questions',
+          idKey: 'questionId',
+          rows: questions
+        });
+        
+        if (!result.success) {
+           return res.status(400).json({ message: result.message || 'Gagal menyimpan soal ke Spreadsheet' });
+        }
+        return res.json({ success: true, count: questions.length, message: result.message, questions });
+      } catch (err: any) {
+        return res.status(500).json({ message: err.message });
+      }
+    }
+  }
+
+  // Handle media GET & delete paths that are custom
+  if (path === '/api/media' || path === '/api/media-lib/all') {
+    try {
+      const result = await proxyToAppsScript(appsScriptUrl, 'getAllMediaNew', 'GET');
+      return res.json(result);
+    } catch (err: any) {
+      return res.status(500).json({ message: err.message });
+    }
+  }
+
+  if (path.startsWith('/api/media/delete/') || path.startsWith('/api/media-lib/delete/')) {
+    const mediaId = path.split('/').pop();
+    try {
+      const result = await proxyToAppsScript(appsScriptUrl, 'deleteMediaNew', 'POST', { mediaId });
+      return res.json(result);
+    } catch (err: any) {
+      return res.status(500).json({ message: err.message });
+    }
+  }
+
+  if (path.startsWith('/api/media/')) {
+    const fileId = path.split('/')[3];
+    if (!fileId) return res.status(400).send('File ID required');
+    try {
+      const url = `https://drive.google.com/uc?export=download&id=${fileId}`;
+      const mediaRes = await fetch(url);
+      if (!mediaRes.ok) throw new Error('Failed to fetch media');
+      const contentType = mediaRes.headers.get('content-type');
+      if (contentType) {
+         res.setHeader('Content-Type', contentType);
+      }
+      res.setHeader('Cache-Control', 'public, max-age=31536000');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      const buffer = await mediaRes.arrayBuffer();
+      return res.send(Buffer.from(buffer));
+    } catch (e) {
+      return res.status(500).send('Error proxying media');
+    }
+  }
+
+  // Handle standard database CRUD operations using getSheetMapping
   const mapping = getSheetMapping(path);
   if (mapping) {
     const auth = getAuthenticatedUser(req);
@@ -229,120 +391,6 @@ app.use(async (req, res, next) => {
 
     try {
       if (req.method === 'POST') {
-        if (path === '/api/sessions/start') {
-          const userAuth = getAuthenticatedUser(req);
-          if (!userAuth || userAuth.role !== 'user') return res.status(403).json({ message: 'Hanya peserta terdaftar yang bisa mengerjakan.' });
-          const { examId } = req.body;
-          const result = await proxyToAppsScript(appsScriptUrl, 'startExam', 'POST', {
-            examId,
-            userId: userAuth.userId,
-            username: userAuth.nickname
-          });
-          if (result.success) {
-            return res.json({ success: true, session: result.session, exam: result.exam, recovered: !!result.recovered });
-          }
-          return res.status(400).json({ message: result.message || 'Gagal memulai ujian.' });
-        }
-
-        if (path === '/api/sessions/save-progress') {
-          const userAuth = getAuthenticatedUser(req);
-          if (!userAuth || userAuth.role !== 'user') return res.status(403).json({ message: 'Akses ditolak.' });
-          const { sessionId, answers, remainingTime } = req.body;
-          const result = await proxyToAppsScript(appsScriptUrl, 'saveProgress', 'POST', { sessionId, answers, remainingTime });
-          return res.json(result);
-        }
-
-        if (path === '/api/sessions/log-violation') {
-          const userAuth = getAuthenticatedUser(req);
-          if (!userAuth || userAuth.role !== 'user') return res.status(403).json({ message: 'Akses ditolak.' });
-          const { sessionId, type } = req.body;
-          const result = await proxyToAppsScript(appsScriptUrl, 'logViolation', 'POST', { sessionId, reason: type });
-          return res.json(result);
-        }
-
-        if (path === '/api/media/upload') {
-          const { fileName, mimeType, base64Data } = req.body;
-          const result = await proxyToAppsScript(appsScriptUrl, 'uploadMediaNew', 'POST', { fileName, mimeType, base64Data });
-          return res.json(result);
-        }
-        
-        if (path === '/api/media') {
-          const result = await proxyToAppsScript(appsScriptUrl, 'getAllMediaNew', 'GET');
-          return res.json(result);
-        }
-        
-        if (path.startsWith('/api/media/delete/')) {
-          const mediaId = path.split('/')[4];
-          const result = await proxyToAppsScript(appsScriptUrl, 'deleteMediaNew', 'POST', { mediaId });
-          return res.json(result);
-        }
-
-        if (path.startsWith('/api/media/')) {
-          const fileId = path.split('/')[3];
-          if (!fileId) return res.status(400).send('File ID required');
-          try {
-            const url = `https://drive.google.com/uc?export=download&id=${fileId}`;
-            const mediaRes = await fetch(url);
-            if (!mediaRes.ok) throw new Error('Failed to fetch media');
-            const contentType = mediaRes.headers.get('content-type');
-            if (contentType) {
-               res.setHeader('Content-Type', contentType);
-            }
-            res.setHeader('Cache-Control', 'public, max-age=31536000');
-            res.setHeader('Access-Control-Allow-Origin', '*');
-            const buffer = await mediaRes.arrayBuffer();
-            return res.send(Buffer.from(buffer));
-          } catch (e) {
-            return res.status(500).send('Error proxying media');
-          }
-        }
-
-        if (path === '/api/save-exam') {
-          const userAuth = getAuthenticatedUser(req);
-          if (!userAuth || userAuth.role !== 'user') return res.status(403).json({ message: 'Akses ditolak.' });
-          const { sessionId, answers } = req.body;
-          
-          // Memanggil proxy untuk menghitung skor & submit di backend GS
-          const result = await proxyToAppsScript(appsScriptUrl, 'finishExam', 'POST', { sessionId, answers });
-          return res.json(result);
-        }
-
-        if (path === '/api/sessions/grade') {
-          const { sessionId, score, feedback } = req.body;
-          const result = await proxyToAppsScript(appsScriptUrl, 'updateRow', 'POST', {
-             sheetName: 'sessions',
-             idKey: 'sessionId',
-             idValue: sessionId,
-             rowObj: { score, feedback, isCorrected: true }
-          });
-          return res.json(result);
-        }
-
-        if (path === '/api/questions/bulk-save') {
-          const { questions } = req.body;
-          
-          for (const q of questions) {
-            if (!q.questionId) {
-              q.questionId = 'Q_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
-            }
-            if (!q.packageIds || q.packageIds.length === 0) {
-              q.packageIds = q.packageId ? [q.packageId] : [];
-            }
-          }
-          
-          const result = await proxyToAppsScript(appsScriptUrl, 'bulkUpsert', 'POST', {
-            sheetName: 'questions',
-            idKey: 'questionId',
-            rows: questions
-          });
-          
-          if (!result.success) {
-             return res.status(400).json({ message: result.message || 'Gagal menyimpan soal ke Spreadsheet' });
-          }
-          
-          return res.json({ success: true, count: questions.length, message: result.message, questions });
-        }
-
         // Auto-generate ID if missing
         if (!req.body[mapping.idKey]) {
           let prefix = '';
@@ -387,15 +435,6 @@ app.use(async (req, res, next) => {
           rowObj: req.body
         });
         if (result.success) {
-          if (mapping.sheetName === 'questions') {
-            const questionData = req.body;
-            const packageIds = questionData.packageIds || (questionData.packageId ? [questionData.packageId] : []);
-            
-            // Hapus yang lama (harus via Apps Script) -> di sini kita anggap Apps Script
-            // Sebenarnya Apps Script deleteRow tidak mendukung delete berdasarkan ID jika tidak primary key.
-            // Lebih baik kita panggil 'bulkUpsert' atau biarkan saja,
-            // oh wait, we can just delete from local DB ? No, the local DB put is bypassed here!
-          }
           return res.json({ success: true, data: req.body });
         }
         return res.status(400).json({ message: result.message || 'Gagal memperbarui data.' });
@@ -623,9 +662,29 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
     : process.env.GOOGLE_DRIVE_FOLDER_ID_AUDIO;
 
   if (!folderId || !process.env.GOOGLE_SERVICE_ACCOUNT_JSON) {
-    return res.status(400).json({ 
-      message: 'Unggah file gagal. Silakan masukkan URL Web App Apps Script Anda di menu Pengaturan terlebih dahulu untuk otomatisasi Google Drive langsung.' 
-    });
+    // Fallback: Unggah file secara lokal ke folder public/uploads
+    try {
+      const safeFileName = `${Date.now()}_${fileName.replace(/[^a-zA-Z0-9.]/g, '_')}`;
+      const filePath = path.join(uploadDir, safeFileName);
+      fs.writeFileSync(filePath, req.file.buffer);
+      
+      const fileUrl = `/uploads/${safeFileName}`;
+      
+      // Store in localMediaList for Media Library
+      const newMedia = {
+        id: 'media_' + Date.now(),
+        name: fileName,
+        url: fileUrl,
+        mimeType: req.file.mimetype,
+        size: req.file.size
+      };
+      localMediaList.push(newMedia);
+      
+      return res.json({ success: true, url: fileUrl });
+    } catch (localErr: any) {
+      console.error('Local Upload Error:', localErr);
+      return res.status(500).json({ message: `Gagal mengunggah file secara lokal: ${localErr.message}` });
+    }
   }
 
   try {
@@ -643,7 +702,7 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
 
     const media = {
       mimeType: req.file.mimetype,
-      body: require('stream').Readable.from(req.file.buffer),
+      body: Readable.from(req.file.buffer),
     };
 
     const file = await drive.files.create({
@@ -1594,6 +1653,29 @@ app.post('/api/sessions/log-violation', (req, res) => {
   // Ambil nama ujian
   const exam = db.exams.find(e => e.examId === db.sessions[idx].examId);
   const examTitle = exam ? exam.title : 'Ujian';
+
+  // Catat ke detail antiCheat table
+  const newViolationLog = {
+    violationId: `VIOL_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+    sessionId: sessionId,
+    examId: db.sessions[idx].examId,
+    userId: auth.userId,
+    username: auth.nickname,
+    rule: type,
+    module: type,
+    severity: 'medium',
+    action: 'warning',
+    count: db.sessions[idx].violations,
+    timestamp: new Date().toISOString(),
+    device: req.headers['user-agent'] || '',
+    browser: '',
+    platform: '',
+    details: `User ${auth.name} melanggar anti-cheat di ujian "${examTitle}". Jenis: ${type}`,
+    status: 'warning'
+  };
+  
+  db.antiCheat = db.antiCheat || [];
+  db.antiCheat.push(newViolationLog);
 
   // Catat ke log kecurangan
   logAction(

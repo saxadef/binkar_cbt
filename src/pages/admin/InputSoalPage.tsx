@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect } from "react";
-import { questionService, packageService } from "../../services/api";
+import { questionService, packageService, mediaService } from "../../services/api";
 import {
   Question,
   QuestionType,
@@ -721,7 +721,7 @@ export default function InputSoalPage({
     };
   };
 
-  // Mengunggah file ke backend proxy
+  // Mengunggah file ke Google Drive (atau LocalStorage fallback) secara murni di client-side
   const handleFileUpload = async (
     idx: number,
     e: React.ChangeEvent<HTMLInputElement>,
@@ -732,52 +732,31 @@ export default function InputSoalPage({
 
     // Naming: {packageId}_{questionId}_{originalName}
     const fileName = `${q.packageId || "UNKN"}_${q.questionId}_${file.name}`;
-    const appsScriptUrl = API_CONFIG.getAppsScriptUrl();
 
-    if (!appsScriptUrl) {
-      alert("Gagal: URL Apps Script belum diatur di Pengaturan.");
-      return;
-    }
+    alert("Mengunggah file, harap tunggu sebentar...");
 
-    // Tampilkan loading state jika perlu (bisa ditambahkan state isUploading)
-    alert("Mengunggah file ke Google Drive, harap tunggu sebentar...");
-
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("folderType", q.mediaType === "audio" ? "audio" : "image");
-    formData.append("fileName", fileName);
-    formData.append("appsScriptUrl", appsScriptUrl);
-
-    const token =
-      localStorage.getItem("cbt_auth_token") || localStorage.getItem("token");
-
-    try {
-      const response = await fetch("/api/upload", {
-        method: "POST",
-        body: formData,
-        headers: {
-          Authorization: `Bearer ${token || ""}`,
-        },
-      });
-      const text = await response.text();
-      console.log("UPLOAD RESPONSE:", text);
-
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = async () => {
+      const dataUrl = reader.result as string;
+      const base64Data = dataUrl.split(',')[1];
       try {
-        const data = JSON.parse(text);
-        if (data.success) {
+        const data = await mediaService.uploadMedia({
+          fileName,
+          mimeType: file.type,
+          base64Data
+        });
+        if (data.success && data.url) {
           handleUpdateField(idx, "mediaUrl", data.url);
           alert("Berhasil mengunggah file!");
         } else {
-          alert("Gagal mengunggah file: " + data.message);
+          alert("Gagal mengunggah file: " + (data.message || "Gagal"));
         }
-      } catch (err) {
-        console.error("Server tidak mengembalikan JSON:", text);
-        alert("Server error: Respons tidak valid.");
+      } catch (err: any) {
+        alert("Gagal mengunggah file: " + err.message);
+        console.error(err);
       }
-    } catch (err) {
-      alert("Gagal mengunggah file.");
-      console.error(err);
-    }
+    };
   };
 
   // Toggle kunci jawaban centang (Mendukung MCQ & MA)
